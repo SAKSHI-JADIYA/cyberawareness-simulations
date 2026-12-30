@@ -19,24 +19,31 @@ onresize=()=>{R.setSize(innerWidth,innerHeight);C.aspect=innerWidth/innerHeight;
 (function loop(t=0){requestAnimationFrame(loop);const s=t/1000;C.position.set(px,1.6+(walking?Math.sin(s*9)*.05:0),5);C.rotation.set(-.08,yaw,0);
 son.position.y=Math.abs(Math.sin(s*5))*.1;son.arms[1].rotation.z=2.3+Math.sin(s*9)*.3;home.arms[1].rotation.z=2+Math.sin(s*4)*.3;bell.rotation.z=ringing?Math.sin(s*30)*.5:0;kids.forEach((k,i)=>k.position.x=25+((s*.7+i*2.2)%10));R.render(S,C)})();
 let ac,mute=false;
-function tone(f,d=.2,type='sine'){if(mute||!ac)return;const o=ac.createOscillator(),g=ac.createGain();o.type=type;o.frequency.value=f;g.gain.value=.06;o.connect(g);g.connect(ac.destination);o.start();o.stop(ac.currentTime+d)}
+function tone(f,d=.2,type='sine'){if(mute||!ac)return;const o=ac.createOscillator(),g=ac.createGain();o.type=type;o.frequency.value=f;g.gain.setValueAtTime(0,ac.currentTime);g.gain.linearRampToValueAtTime(.06,ac.currentTime+.02);g.gain.linearRampToValueAtTime(0,ac.currentTime+d);o.connect(g);g.connect(ac.destination);o.start();o.stop(ac.currentTime+d)}
 function buzz(){navigator.vibrate&&navigator.vibrate([200,80,200])}
-function say(who,text,pitch=1){const t=T(text);$('sub').textContent=T(who)+': '+t;if(mute||!window.speechSynthesis)return;
-const code=['en','hi','gu'][lang],vs=speechSynthesis.getVoices(),find=c=>vs.find(v=>v.lang.toLowerCase().startsWith(c));
-let voice=find(code),spokenText=t;
-// no Gujarati voice on many devices: move the script to Devanagari and use a Hindi voice
-if(!voice&&code==='gu'){voice=find('hi');spokenText=t.replace(/[\u0A81-\u0AEF]/g,c=>String.fromCharCode(c.charCodeAt(0)-0x180))}
-const u=new SpeechSynthesisUtterance(spokenText);u.lang=voice?voice.lang:code+'-IN';if(voice)u.voice=voice;u.pitch=pitch;speechSynthesis.cancel();speechSynthesis.speak(u)}
+// one voice at a time: each line waits for the one before it
+let chain=Promise.resolve(),gen=0,pending=0,stop=null;
+function hush(){gen++;pending=0;chain=Promise.resolve();stop&&stop();window.speechSynthesis&&speechSynthesis.cancel();$('sub').textContent=''}
+function say(who,text,pitch=1){const g=gen;pending++;return chain=chain.then(()=>g===gen&&speak(who,text,pitch)).then(()=>{if(g===gen)pending--})}
+function speak(who,text,pitch){return new Promise(res=>{const t=T(text);$('sub').textContent=T(who)+': '+t;dbg('say: '+t);
+let timer;const done=()=>{clearTimeout(timer);if(stop===done)stop=null;setTimeout(res,300)};stop=done;
+const read=Math.max(1.2,t.length*.095),ss=window.speechSynthesis,code=['en','hi'][lang];
+const vs=ss?ss.getVoices():[],voice=vs.find(v=>v.lang.toLowerCase().startsWith(code));
+// muted or no suitable voice: keep the subtitle up long enough to read
+if(mute||!ss||(vs.length&&!voice)){timer=setTimeout(done,read*1000);return}
+const u=new SpeechSynthesisUtterance(t);u.lang=voice?voice.lang:code+'-IN';if(voice)u.voice=voice;u.pitch=pitch;u.rate=.85;
+u.onend=u.onerror=done;timer=setTimeout(done,(read*2+3)*1000);ss.speak(u)})}
 let view='home',sms=[],caller=null,onCall=false,dial='',spoken='',f={},log=[],todo=[],waiting=null,secs=0;
 const act=(...n)=>new Promise(r=>waiting={n,r});
-function fire(e){if(waiting&&waiting.n.includes(e)){const w=waiting;waiting=null;w.r(e)}}
+function fire(e){dbg('event: '+e+(waiting&&waiting.n.includes(e)?'':' (nothing was waiting)'));if(waiting&&waiting.n.includes(e)){const w=waiting;waiting=null;w.r(e)}}
 const mark=t=>log.push($('time').textContent+'  '+T(t));
 let lang=0;const D={};WORDS.split('\n').forEach(l=>{const a=l.split('|');D[a[0]]=a});
 const T=x=>{const a=D[String(x).replace(/\n/g,'¶')];return a?a[lang].replace(/¶/g,'\n'):x};
 function btn(t,fn,c='row',p=$('scr')){const b=document.createElement('button');b.textContent=T(t);b.className=c;b.onclick=fn;p.append(b);return b}
 function txt(t){const d=document.createElement('p');d.textContent=T(t);$('scr').append(d)}
 function open(v){view=v;dial='';draw()}
-function notify(title,body,to){const n=$('note');n.textContent=T(title)+'\n'+T(body).slice(0,34)+'…';n.style.whiteSpace='pre';n.style.display='block';n.onclick=()=>{n.style.display='none';open(to)};tone(1200,.15);buzz();setTimeout(()=>n.style.display='none',6000)}
+let noteTimer;
+function notify(title,body,to){clearTimeout(noteTimer);const n=$('note');n.textContent=T(title)+'\n'+T(body).slice(0,34)+'…';n.style.whiteSpace='pre';n.style.display='block';n.onclick=()=>{n.style.display='none';open(to)};tone(1200,.15);buzz();noteTimer=setTimeout(()=>n.style.display='none',6000)}
 function text(from,body){sms.unshift([T(from),T(body)]);notify(from,body,'msg');if(view==='msg')draw()}
 const APPS=[['Messages','💬','#1a73e8','msg'],['Phone','📞','#1e8e5a','phone'],['WaveChat','🌊','#0f9d8a','chat'],['Shop','🛍️','#e8710a','shop'],['Photos','🖼️','#8e44ad'],['Camera','📷','#444a55'],['Bank','🏦','#b3261e','bank'],['Torch','🔦','#5f6368'],['Music','🎵','#d81b60'],['Maps','📍','#2e7d32'],['Clock','⏰','#283593']];
 function icon([n,e,c,v],p){const b=document.createElement('button');b.className='app';const i=document.createElement('i');i.textContent=e;i.style.background=c;b.append(i,T(n));b.onclick=()=>v&&open(v);p.append(b)}
@@ -44,7 +51,7 @@ function dock(){$('nav').innerHTML='';[['Home','⚪','#0000','home'],APPS[1],APP
 const seen=new Set();
 function hint(key,msg){if(seen.has(key))return;seen.add(key);const h=$('hint');h.textContent='👉 '+T(msg)+'  ['+T('Got it')+']';h.style.display='block';h.onclick=()=>h.style.display='none'}
 function boom(f=55,d=1.4){tone(f,d,'sawtooth');tone(f*1.06,d,'square');navigator.vibrate&&navigator.vibrate([300,100,300])}
-async function reveal(){const c=$('ctext');$('card').style.display='block';$('card').className='hack';c.textContent='';speechSynthesis&&speechSynthesis.cancel();
+async function reveal(){const c=$('ctext');$('card').style.display='block';$('card').className='hack';c.textContent='';hush();
 for(const line of ['THE OTHER SIDE','He read your status: "School pickup daily at 3:30".','1:10 · He sent the "parcel" SMS, guessing you had ordered something.',...(f.card?['The ₹5 page gave him your card details.']:[]),'3:30 · He called when your hands and mind were full.','He was watching from the very beginning.','There was no delivery boy at your door.\nHe never left his chair.']){const p=document.createElement('p');p.textContent=T(line);c.append(p);boom();await wait(2.6)}
 await new Promise(done=>btn('See your day',()=>{$('card').className='';done()},'',c))}
 function draw(){const s=$('scr');s.innerHTML='';$('phone').classList.toggle('wall',view==='home');$('hint').style.display='none';
@@ -79,32 +86,45 @@ function callbar(){const c=$('call');c.style.display=onCall?'block':'none';if(!o
 btn('Speak digits',()=>{const n=prompt0();},'',c);btn('Hang up',()=>{endCall();fire('hang')},'no',c);
 if(f.stage==='copy')btn('I will not copy paste',()=>fire('refuse'),'',c);if(f.stage==='push')btn('Type as he says',()=>fire('typed'),'',c);hint('call','Speak digits says a code to the caller. Hang up ends the call. You can still open other apps.')}
 function prompt0(){const s=$('scr');view='say';s.innerHTML='';spoken='';txt('Say the numbers aloud, one by one');const o=document.createElement('p');s.append(o);const g=document.createElement('div');g.className='grid';s.append(g);[...'1234567890'].forEach(k=>btn(k,()=>{spoken+=k;o.textContent='"'+spoken+'"';say('You',k);if(spoken.length===6){if(spoken==='482913')fire('said');else{spoken='';say('Delivery','Wrong code madam, check the SMS.')}}},'',g))}
-function endCall(){onCall=false;callbar();speechSynthesis&&speechSynthesis.cancel();open('home')}
+function endCall(){onCall=false;callbar();hush();open('home')}
 function card(t,b){return new Promise(r=>{$('card').style.display='block';const c=$('ctext');c.textContent=T(t);btn(b,()=>{$('card').style.display='none';r()},'',c)})}
 setInterval(()=>{if(onCall&&$('dur')){secs++;$('dur').textContent='00:'+String(secs%60).padStart(2,'0')}},1000);
 function ringer(){return setInterval(()=>{tone(880,.3,'square');setTimeout(()=>tone(660,.3,'square'),350);buzz()},1500)}
+function el(tag,t,c){const e=document.createElement(tag);e.textContent=t;if(c)e.className=c;$('ctext').append(e);return e}
+function welcome(){return new Promise(done=>{const k=$('card');k.style.display='block';k.className='calm';
+el('div','🌤️','sun');el('h1',"Mum's Afternoon");el('h2','मम्मी की दोपहर');
+el('p','A quiet afternoon. A few parcels on the way.\nWhat would you notice?');
+el('p','एक शांत दोपहर। कुछ पार्सल रास्ते में हैं।\nआप क्या पकड़ पाएँगे?');
+['English','हिन्दी'].forEach((n,i)=>btn(n,()=>{lang=i;ac=new AudioContext();window.speechSynthesis&&speechSynthesis.speak(new SpeechSynthesisUtterance(''));
+$('look').textContent=T('Look up');$('mute').textContent=T('Sound on');document.documentElement.lang=['en','hi'][i];dock();done()},'',$('ctext')));
+el('p','A safe pretend game · एक सुरक्षित खेल','small')})}
+function disclaimer(){return new Promise(done=>{$('ctext').textContent='';el('h2',T('Before you begin'));el('p',T('This is only a game, a safe simulator.'));
+const u=el('ul','');['📱 The phone on screen is pretend.','🔒 Nothing on your real phone is opened, taken or changed.','🧪 Every name, number, code and payment is made up.','🔔 It may play sounds and vibrate. Never type your real details.'].forEach(t=>{const i=document.createElement('li');i.textContent=T(t);u.append(i)});
+const vs=window.speechSynthesis?speechSynthesis.getVoices():[];if(lang&&vs.length&&!vs.some(v=>v.lang.startsWith('hi')))el('p',T('No Hindi voice was found, so lines will show as text.'),'small');
+btn('Sounds good',done,'',$('ctext'))})}
 async function story(){
-await new Promise(done=>{$('card').style.display='block';['English','हिन्दी','ગુજરાતી'].forEach((n,i)=>btn(n,()=>{lang=i;$('ctext').textContent='';$('look').textContent=T('Look up');$('mute').textContent=T('Sound on');document.documentElement.lang=['en','hi','gu'][i];dock();done()},'',$('ctext')))});
+await welcome();
+await disclaimer();
 await card('How to use your phone\n\n💬 Messages: read SMS. Tap a popup to open it.\n📞 Phone: call a contact or dial a number.\n🌊 WaveChat: your family chats.\n📋 Copy: tap a message with a code. Then Phone → Paste → Call.\n👀 Look up: lower the phone and see around you.','I am ready');
-ac=new AudioContext();$('card').style.display='block';$('card').className='hack';
-for(const n of ['3','2','1']){$('ctext').textContent=n;boom(90,.4);await wait(1)}
-$('card').style.display='none';$('card').className='';
+$('card').style.display='block';$('card').className='calm';$('ctext').textContent='1:10\n'+T('A quiet afternoon at home');
+tone(523,.8);setTimeout(()=>tone(659,1),250);await wait(2.4);$('card').style.display='none';$('card').className='';
 $('time').textContent='1:10';f.leave=1;todo=['Three parcels are coming','Pick up Aarav at 3:30'];open('home');
-say('You (thinking)','Lunch is done. Did the kurti ship?');await wait(4);text('AX-PRCEL','Your parcel arrives today. track: prcl-help.in/8f2');
-await act('leave');f.leave=0;todo=[];
+const leave=act('leave');await say('You (thinking)','Lunch is done. Did the kurti ship?');await wait(1);text('AX-PRCEL','Your parcel arrives today. track: prcl-help.in/8f2');
+await leave;f.leave=0;todo=[];
 await card('3:30 pm. School gate.','Look around');px=30;$('time').textContent='3:30';$('hold').classList.add('low');walking=1;
-ringing=true;const b=setInterval(()=>tone(1500,.12,'triangle'),140);say('School bell','Trrrring!');await wait(3);clearInterval(b);ringing=false;walking=0;
-say('Aarav','Mummy! Mummy! I got a star today!',1.7);await wait(3.5);say('Aarav','Teacher said my drawing is best. See! See!',1.7);await wait(3);
+ringing=true;const b=setInterval(()=>tone(1500,.12,'triangle'),140);await wait(2);clearInterval(b);ringing=false;walking=0;await say('School bell','Trrrring!');
+await say('Aarav','Mummy! Mummy! I got a star today!',1.7);await say('Aarav','Teacher said my drawing is best. See! See!',1.7);await wait(1);
 $('hold').classList.remove('low');caller='Delivery Rider';let r;
-for(let i=0;i<2;i++){open('ring');const x=ringer();r=await act('answer','decline');clearInterval(x);if(r==='answer')break;open('home');say('Aarav','Who was that, Mummy?',1.7);await wait(4)}
+for(let i=0;i<2;i++){open('ring');const x=ringer();r=await act('answer','decline');clearInterval(x);if(r==='answer')break;open('home');await say('Aarav','Who was that, Mummy?',1.7);await wait(1)}
 if(r!=='answer'){mark('You declined an unexpected call twice.');return finish()}
-onCall=true;secs=0;callbar();open('home');say('Delivery','Madam, parcel is here. Your door is locked.');await wait(4);
-f.card?text('MyBank','482 913 is your OTP for a card payment of ₹24,999. Do not share.'):text('WaveChat','482 913 is your WaveChat login code. Do not share it.');say('Delivery','I sent you an OTP. Tell me fast, I will leave it with watchman.');
-const n=setInterval(()=>say(secs%2?'Aarav':'Delivery',secs%2?'Mummy, I am hungry. Mummy, listen!':'Madam please, I have ten more deliveries!',secs%2?1.7:1),11000);
-r=await act('said','hang','watch');
+onCall=true;secs=0;callbar();open('home');const first=act('said','hang','watch');
+await say('Delivery','Madam, parcel is here. Your door is locked.');await wait(1);
+if(onCall){f.card?text('MyBank','482 913 is your OTP for a card payment of ₹24,999. Do not share.'):text('WaveChat','482 913 is your WaveChat login code. Do not share it.');say('Delivery','I sent you an OTP. Tell me fast, I will leave it with watchman.');}
+const n=setInterval(()=>!pending&&view!=='say'&&say(secs%2?'Aarav':'Delivery',secs%2?'Mummy, I am hungry. Mummy, listen!':'Madam please, I have ten more deliveries!',secs%2?1.7:1),11000);
+r=await first;
 if(r==='said'&&f.card){mark('You told him your bank OTP.');clearInterval(n);endCall();return golden()}
 if(r==='said'){mark(f.read?'You read the warning, but still gave the code under pressure.':'You gave the code without reading what it was for.');
-say('Delivery','Arre, code expired. I sent one more message. Copy, paste in phone and press call.');text('Delivery Rider','To connect rider dial: *21*●●●●●# (tap to copy)');f.stage='copy';callbar();r=await act('dialed','hang','watch','refuse');
+open('home');say('Delivery','Arre, code expired. I sent one more message. Copy, paste in phone and press call.');text('Delivery Rider','To connect rider dial: *21*●●●●●# (tap to copy)');f.stage='copy';callbar();r=await act('dialed','hang','watch','refuse');
 if(r==='refuse'){mark('You refused to copy and paste.');say('Delivery','No problem madam, then type it yourself. I will tell you each key.');f.stage='push';callbar();r=await act('typed','hang');
 if(r==='typed'){f.dialed=1;mark('You typed the code as he said. Call forwarding switched on.');r='dialed'}}
 f.stage=''}
@@ -128,7 +148,7 @@ todo=['Block the card (Bank app)','Call 1930 (Phone)'];open('home');
 while(!(f.blocked&&f.helped))await act('did');
 mark('Minutes taken to block and report:');log[log.length-1]+=' '+min;clearInterval(clk);todo=[];
 open('web');await act('filed');mark('You practised filing a complaint.');finish()}
-async function finish(){await wait(3);$('hint').style.display='none';await reveal();const tips=f.card?'An OTP message says what it is for. Read it all. Never tell it on a call.':f.dialed?'Never dial or paste a code a caller gives you. ##002# cancels forwarding.':'Read what a code is for. Check with someone you know.';
+async function finish(){await chain;await wait(2);$('hint').style.display='none';await reveal();const tips=f.card?'An OTP message says what it is for. Read it all. Never tell it on a call.':f.dialed?'Never dial or paste a code a caller gives you. ##002# cancels forwarding.':'Read what a code is for. Check with someone you know.';
 await card(T('Replay of your day')+'\n\n'+log.join('\n\n')+'\n\n'+T(tips)+'\n'+T('A delivery code is only for a parcel in front of you.\nReal help in India: 1930 and cybercrime.gov.in. Recovery is not guaranteed.'),'Continue');$('card').className='note';await card('In real life, there is no "play again".\nOne call can be enough.\nSo pause. Read. Check.\nStay aware.','Practise once more');location.reload()}
 $('look').onclick=e=>{const l=$('hold').classList.toggle('low');e.target.textContent=T(l?'Raise phone':'Look up')};
 $('mute').onclick=e=>{mute=!mute;e.target.textContent=T(mute?'Sound off':'Sound on');mute&&speechSynthesis&&speechSynthesis.cancel()};
